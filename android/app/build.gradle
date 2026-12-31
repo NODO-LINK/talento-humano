@@ -1,0 +1,39 @@
+plugins { id "com.android.application" }
+
+// La firma vive fuera del repositorio, que es público: FIRMA_PROPERTIES apunta a un archivo con
+// storeFile, storePassword, keyAlias y keyPassword.
+def firma = new Properties()
+def rutaFirma = System.getenv("FIRMA_PROPERTIES")
+if (rutaFirma) file(rutaFirma).withInputStream { firma.load(it) }
+
+android {
+    namespace "io.github.nodolink.asistencia"
+    compileSdk 35
+    defaultConfig {
+        applicationId "io.github.nodolink.asistencia"
+        minSdk 24
+        targetSdk 34
+        versionCode 1
+        versionName "1.0"
+    }
+    signingConfigs {
+        if (rutaFirma) {
+            release {
+                storeFile file(firma.storeFile)
+                storePassword firma.storePassword
+                keyAlias firma.keyAlias
+                keyPassword firma.keyPassword
+            }
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+            if (rutaFirma) signingConfig signingConfigs.release
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}

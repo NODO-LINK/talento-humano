@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">Protección Civil</string>
+    <string name="sin_conexion">No se pudo abrir la aplicación.\nRevisa tu conexión a internet.</string>
+    <string name="reintentar">Reintentar</string>
+</resources>

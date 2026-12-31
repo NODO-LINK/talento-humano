@@ -477,14 +477,6 @@
                 <div class="input-group">
                     <input type="password" id="reg-password" placeholder="Contraseña (mín. 6 caracteres)" required>
                 </div>
-                <div class="input-group">
-                    <label for="reg-role" class="input-label">Rol Operativo:</label>
-                    <select id="reg-role" class="ios-select">
-                        <option value="worker" style="background: #0b132b; color: #fff;">Trabajador (Operativo)</option>
-                        <option value="hr" style="background: #0b132b; color: #fff;">Talento Humano (Administrador)</option>
-                    </select>
-                </div>
-
                 <!-- Opción de Personal Médico integrada al auto-registro -->
                 <div class="input-group" style="display: flex; align-items: center; gap: 10px; background: rgba(15, 23, 42, 0.6); padding: 12px 16px; border: 1px solid var(--ios-border); border-radius: 12px;">
                     <input type="checkbox" id="reg-is-medical" onchange="toggleRegisterMedicalFields()" style="width: 20px; height: 20px; accent-color: var(--ios-primary); cursor: pointer;">
@@ -554,10 +546,13 @@
 
             <div class="ios-card action-card">
                 <h3>Registro de Asistencia GPS</h3>
-                <p class="card-desc">Radio permitido: 50 metros de la Sede Principal. (Una entrada y una salida por día)</p>
+                <p class="card-desc">Radio permitido: 100 metros de una sede autorizada. (Una entrada y una salida por día)</p>
                 <div class="gps-info">
                     <span>Estado GPS: <strong id="gps-status">Verificando...</strong></span>
+                    <div id="detected-location" style="font-size: 12px; color: var(--ios-subtext); margin-top: 4px;"></div>
+                    <button type="button" class="small-btn edit" onclick="checkGPSPosition()" style="margin-top: 8px;">Actualizar ubicación</button>
                 </div>
+                <p class="card-desc">📍 Al marcar se guarda tu ubicación de ese momento y Talento Humano puede verla. No se te sigue el resto del día.</p>
                 
                 <div class="action-buttons">
                     <button id="btn-checkin" class="ios-button success double-tap-btn" onclick="handleAttendance('IN')" disabled>
@@ -635,6 +630,7 @@
                                     <th>Cédula</th>
                                     <th>Tipo</th>
                                     <th>Fecha/Hora</th>
+                                    <th>Dónde marcó</th>
                                 </tr>
                             </thead>
                             <tbody id="hr-table-body">
@@ -800,6 +796,7 @@
             addDoc, 
             query, 
             orderBy, 
+            where, 
             onSnapshot, 
             serverTimestamp 
         } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
@@ -990,7 +987,7 @@ const RADIO_PERMITIDO_METROS = 100;
             const cedula = document.getElementById('reg-cedula').value.trim();
             const email = document.getElementById('reg-email').value;
             const pass = document.getElementById('reg-password').value;
-            const role = document.getElementById('reg-role').value;
+            const role = 'worker'; // El registro público nunca crea administradores
             const isMedical = document.getElementById('reg-is-medical').checked;
             const specialty = document.getElementById('reg-specialty').value;
             const monthlyGuards = parseInt(document.getElementById('reg-guards').value) || 10;
@@ -1064,63 +1061,71 @@ const RADIO_PERMITIDO_METROS = 100;
             `;
         }
 
-        function checkGPSPosition() {
+        function obtenerPosicion() {
+            return new Promise((resolve, reject) => {
+                if (!navigator.geolocation) {
+                    reject(new Error("Geolocalización no soportada"));
+                    return;
+                }
+                navigator.geolocation.getCurrentPosition(resolve, reject, {
+                    enableHighAccuracy: true, timeout: 20000, maximumAge: 0
+                });
+            });
+        }
+
+        // Busca la sede más cercana y dice si la posición está dentro del radio permitido
+        function evaluarUbicacion(position) {
+            const { latitude, longitude, accuracy } = position.coords;
+            let sede = null;
+            let distancia = Infinity;
+            SEDES_PERMITIDAS.forEach(s => {
+                const d = calculateDistance(latitude, longitude, s.lat, s.lng);
+                if (d < distancia) {
+                    distancia = d;
+                    sede = s;
+                }
+            });
+            return { lat: latitude, lng: longitude, precision: accuracy, sede, distancia, dentro: distancia <= RADIO_PERMITIDO_METROS };
+        }
+
+        function mostrarUbicacion(u) {
             const gpsStatusEl = document.getElementById('gps-status');
-            if (!navigator.geolocation) {
-                gpsStatusEl.textContent = "Geolocalización no soportada";
-                return;
+            const locationText = document.getElementById('detected-location');
+            const metros = Math.round(u.distancia);
+            isWithinGPS = u.dentro;
+            if (u.dentro) {
+                gpsStatusEl.textContent = `Dentro del perímetro (${metros}m)`;
+                gpsStatusEl.style.color = "var(--ios-success)";
+                locationText.textContent = `Ubicación: ${u.sede.nombre}`;
+            } else {
+                gpsStatusEl.textContent = `Fuera de sede (${metros}m de distancia)`;
+                gpsStatusEl.style.color = "var(--ios-danger)";
+                locationText.textContent = `Debes estar a menos de ${RADIO_PERMITIDO_METROS}m de una sede autorizada.`;
+                showToast("Estás fuera del radio permitido de las sedes", "error");
             }
+            updateButtonStates();
+        }
 
-            navigator.geolocation.getCurrentPosition(
-                (position) => {
-                    const currentLat = position.coords.latitude;
-                    const currentLng = position.coords.longitude;
-                    let sedeValida = null;
-        let menorDistancia = Infinity;
-
-        // 1. Recorremos las sedes para calcular a cuál está más cerca el trabajador
-        SEDES_PERMITIDAS.forEach(sede => {
-            const distancia = calculateDistance(currentLat, currentLng, sede.lat, sede.lng);
-            
-            // Guardamos la distancia más corta registrada
-            if (distancia < menorDistancia) {
-                menorDistancia = distancia;
-            }
-            
-            // Si la distancia está dentro de los 50 metros, confirmamos esa sede
-            if (distancia <= RADIO_PERMITIDO_METROS) {
-                sedeValida = sede;
-            }
-        });
-
-        const locationText = document.getElementById('detected-location');
-
-        // 2. Evaluamos si encontró una sede válida y actualizamos la interfaz
-        if (sedeValida) {
-            gpsStatusEl.textContent = `Dentro del perímetro (${Math.round(menorDistancia)}m)`;
-            gpsStatusEl.style.color = "var(--ios-success)";
-            if (locationText) locationText.innerText = `Ubicación: ${sedeValida.nombre}`;
-            isWithinGPS = true;
-        } else {
-            gpsStatusEl.textContent = `Fuera de sede (${Math.round(menorDistancia)}m de distancia)`;
+        function mostrarErrorGPS() {
+            const gpsStatusEl = document.getElementById('gps-status');
+            gpsStatusEl.textContent = "Error al obtener GPS (Verifique permisos)";
             gpsStatusEl.style.color = "var(--ios-danger)";
-            if (locationText) locationText.innerText = "Debes estar a menos de 50m de una sede autorizada.";
+            document.getElementById('detected-location').textContent = "";
             isWithinGPS = false;
-            showToast("Estás fuera del radio permitido de las sedes", "error");
+            updateButtonStates();
+            showToast("Active el GPS para registrar asistencia", "error");
         }
-        
-        updateButtonStates();
-                },
-                (error) => {
-                    gpsStatusEl.textContent = "Error al obtener GPS (Verifique permisos)";
-                    gpsStatusEl.style.color = "var(--ios-danger)";
-                    isWithinGPS = false;
-                    updateButtonStates();
-                    showToast("Active el GPS para registrar asistencia", "error");
-                },
-                { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
-            );
-        }
+
+        window.checkGPSPosition = async function() {
+            const gpsStatusEl = document.getElementById('gps-status');
+            gpsStatusEl.textContent = "Verificando...";
+            gpsStatusEl.style.color = "";
+            try {
+                mostrarUbicacion(evaluarUbicacion(await obtenerPosicion()));
+            } catch (error) {
+                mostrarErrorGPS();
+            }
+        };
 
         function calculateDistance(lat1, lon1, lat2, lon2) {
             const R = 6371e3;
@@ -1189,23 +1194,75 @@ const RADIO_PERMITIDO_METROS = 100;
             doubleTapState.action = null;
             btn.style.transform = "none";
 
-            try {
-                await addDoc(collection(db, "attendance"), {
-                    uid: currentUserData.uid,
-                    name: currentUserData.name,
-                    cedula: currentUserData.cedula,
-                    type: type,
-                    timestamp: serverTimestamp(),
-                    dateString: new Date().toISOString().split('T')[0],
-                    appealed: false
-                });
+            // La ubicación se toma en el momento de marcar, no al abrir la app
+            document.getElementById('btn-checkin').disabled = true;
+            document.getElementById('btn-checkout').disabled = true;
+            showToast("Obteniendo tu ubicación...", "info");
 
-                showToast(type === 'IN' ? "¡Entrada registrada con éxito!" : "¡Salida registrada con éxito!", "success");
-                loadWorkerHistory();
+            let ubicacion;
+            try {
+                ubicacion = evaluarUbicacion(await obtenerPosicion());
+            } catch (error) {
+                mostrarErrorGPS();
+                return;
+            }
+            mostrarUbicacion(ubicacion);
+            if (!ubicacion.dentro) return;
+
+            document.getElementById('btn-checkin').disabled = true;
+            document.getElementById('btn-checkout').disabled = true;
+
+            const marcaje = {
+                uid: currentUserData.uid,
+                name: currentUserData.name,
+                cedula: currentUserData.cedula,
+                type: type,
+                timestamp: serverTimestamp(),
+                dateString: new Date().toISOString().split('T')[0],
+                appealed: false
+            };
+            const conUbicacion = {
+                ...marcaje,
+                sede: ubicacion.sede.nombre,
+                lat: Number(ubicacion.lat.toFixed(6)),
+                lng: Number(ubicacion.lng.toFixed(6)),
+                distancia: Math.round(ubicacion.distancia),
+                precision: Math.round(ubicacion.precision)
+            };
+            const tipoTexto = type === 'IN' ? "Entrada" : "Salida";
+
+            try {
+                try {
+                    await addDoc(collection(db, "attendance"), conUbicacion);
+                    showToast(`¡${tipoTexto} registrada en ${ubicacion.sede.nombre}!`, "success");
+                } catch (error) {
+                    // Si las reglas de Firebase no admiten los campos nuevos, no se pierde el marcaje
+                    if (error.code !== 'permission-denied') throw error;
+                    await addDoc(collection(db, "attendance"), marcaje);
+                    showToast(`${tipoTexto} registrada, pero sin ubicación. Avisa a Talento Humano.`, "warning");
+                }
             } catch (error) {
                 showToast("Error al registrar asistencia", "error");
             }
+            updateButtonStates();
         };
+
+        function escapeHTML(valor) {
+            const div = document.createElement('div');
+            div.textContent = valor;
+            return div.innerHTML;
+        }
+
+        // Sede, distancia y enlace al mapa. Los marcajes anteriores a este cambio no tienen ubicación.
+        function ubicacionHTML(log) {
+            if (typeof log.lat !== 'number' || typeof log.lng !== 'number') {
+                return '<span style="color:var(--ios-subtext);">Sin ubicación</span>';
+            }
+            const url = `https://www.google.com/maps/search/?api=1&query=${log.lat},${log.lng}`;
+            return `<strong>${escapeHTML(log.sede || 'Sede desconocida')}</strong><br>
+                <small style="color:var(--ios-subtext);">a ${Number(log.distancia)} m de la sede (GPS ±${Number(log.precision)} m)</small><br>
+                <a href="${url}" target="_blank" rel="noopener" style="color:var(--ios-primary); font-size:12px;">${log.lat}, ${log.lng} · Ver mapa</a>`;
+        }
 
         function loadWorkerHistory() {
             const historyList = document.getElementById('worker-history-list');
@@ -1213,7 +1270,7 @@ const RADIO_PERMITIDO_METROS = 100;
             
             const q = query(
                 collection(db, "attendance"),
-                orderBy("timestamp", "desc")
+                where("uid", "==", currentUserData.uid)
             );
 
             onSnapshot(q, (snapshot) => {
@@ -1225,6 +1282,10 @@ const RADIO_PERMITIDO_METROS = 100;
                         docs.push({ id: docSnap.id, ...data });
                     }
                 });
+
+                // Más reciente primero; lo que aún se está guardando no tiene hora y va arriba
+                const hora = d => d.timestamp ? d.timestamp.toMillis() : Infinity;
+                docs.sort((a, b) => hora(a) === hora(b) ? 0 : hora(b) - hora(a));
 
                 if (docs.length === 0) {
                     historyList.innerHTML = `<p class="subtitle" style="text-align:center;">No hay registros previos</p>`;
@@ -1249,7 +1310,7 @@ const RADIO_PERMITIDO_METROS = 100;
                     const item = document.createElement('div');
                     item.className = 'history-item';
                     item.innerHTML = `
-                        <span><strong>${typeLabel}</strong> - ${data.dateString || ''}</span>
+                        <span><strong>${typeLabel}</strong> - ${data.dateString || ''}${data.sede ? `<br><small style="color:var(--ios-subtext);">📍 ${escapeHTML(data.sede)}</small>` : ''}</span>
                         <span>${timeFormatted}</span>
                     `;
                     historyList.appendChild(item);
@@ -1824,7 +1885,7 @@ const RADIO_PERMITIDO_METROS = 100;
             tbody.innerHTML = "";
 
             if (logs.length === 0) {
-                tbody.innerHTML = `<tr><td colspan="4" style="text-align:center; color:var(--ios-subtext);">No hay registros de marcaje para este filtro</td></tr>`;
+                tbody.innerHTML = `<tr><td colspan="5" style="text-align:center; color:var(--ios-subtext);">No hay registros de marcaje para este filtro</td></tr>`;
                 return;
             }
 
@@ -1838,6 +1899,7 @@ const RADIO_PERMITIDO_METROS = 100;
                     <td>${log.cedula || 'N/A'}</td>
                     <td>${log.type === 'IN' ? '<span style="color:#4ade80;">Entrada</span>' : '<span style="color:#f87171;">Salida</span>'}</td>
                     <td>${timeStr}</td>
+                    <td>${ubicacionHTML(log)}</td>
                 `;
                 tbody.appendChild(tr);
             });
