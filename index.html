@@ -629,8 +629,8 @@
                                     <th>Trabajador</th>
                                     <th>Cédula</th>
                                     <th>Tipo</th>
-                                    <th>Fecha/Hora</th>
-                                    <th>Dónde marcó</th>
+                                    <th>Hora / Fecha</th>
+                                    <th>Lugar de marcaje</th>
                                 </tr>
                             </thead>
                             <tbody id="hr-table-body">
@@ -820,17 +820,17 @@
 
         const SEDES_PERMITIDAS = [
     {
-        nombre: "Sede Principal",
+        nombre: "Sede Principal Protección Civil",
         lat: 10.809315592841122,
         lng: -71.75400866098828
     },
     {
-        nombre: "Sub-Sede / Módulo",
+        nombre: "Terminal San Rafael",
         lat: 10.96165334052268,
         lng: -71.72791954927142
     }, // <--- Fíjate en esta coma, es vital para separar las sedes
     {
-        nombre: "Nueva Sede (Tercera)",
+        nombre: "Terminal Ana María Campos",
         lat: 10.818918108201487, // Reemplazas con la nueva latitud
         lng: -71.85714193535611 // Reemplazas con la nueva longitud
     }
@@ -1247,6 +1247,14 @@ const RADIO_PERMITIDO_METROS = 100;
             updateButtonStates();
         };
 
+        // Marcajes guardados antes de cambiar los nombres de los lugares
+        const NOMBRES_ANTERIORES = {
+            "Sede Principal": "Sede Principal Protección Civil",
+            "Sub-Sede / Módulo": "Terminal San Rafael",
+            "Nueva Sede (Tercera)": "Terminal Ana María Campos"
+        };
+        const nombreLugar = sede => NOMBRES_ANTERIORES[sede] || sede || 'Lugar desconocido';
+
         function escapeHTML(valor) {
             const div = document.createElement('div');
             div.textContent = valor;
@@ -1259,8 +1267,8 @@ const RADIO_PERMITIDO_METROS = 100;
                 return '<span style="color:var(--ios-subtext);">Sin ubicación</span>';
             }
             const url = `https://www.google.com/maps/search/?api=1&query=${log.lat},${log.lng}`;
-            return `<strong>${escapeHTML(log.sede || 'Sede desconocida')}</strong><br>
-                <small style="color:var(--ios-subtext);">a ${Number(log.distancia)} m de la sede (GPS ±${Number(log.precision)} m)</small><br>
+            return `<strong>${escapeHTML(nombreLugar(log.sede))}</strong><br>
+                <small style="color:var(--ios-subtext);">a ${Number(log.distancia)} m del punto (GPS ±${Number(log.precision)} m)</small><br>
                 <a href="${url}" target="_blank" rel="noopener" style="color:var(--ios-primary); font-size:12px;">${log.lat}, ${log.lng} · Ver mapa</a>`;
         }
 
@@ -1310,7 +1318,7 @@ const RADIO_PERMITIDO_METROS = 100;
                     const item = document.createElement('div');
                     item.className = 'history-item';
                     item.innerHTML = `
-                        <span><strong>${typeLabel}</strong> - ${data.dateString || ''}${data.sede ? `<br><small style="color:var(--ios-subtext);">📍 ${escapeHTML(data.sede)}</small>` : ''}</span>
+                        <span><strong>${typeLabel}</strong> - ${data.dateString || ''}${data.sede ? `<br><small style="color:var(--ios-subtext);">📍 ${escapeHTML(nombreLugar(data.sede))}</small>` : ''}</span>
                         <span>${timeFormatted}</span>
                     `;
                     historyList.appendChild(item);
@@ -1891,7 +1899,11 @@ const RADIO_PERMITIDO_METROS = 100;
 
             logs.forEach(log => {
                 const timeObj = log.timestamp ? log.timestamp.toDate() : null;
-                const timeStr = timeObj ? timeObj.toLocaleString() : 'Procesando...';
+                const zona = { timeZone: 'America/Caracas' };
+                const timeStr = timeObj
+                    ? `<strong>${timeObj.toLocaleTimeString('es-VE', { ...zona, hour: '2-digit', minute: '2-digit', hour12: true })}</strong><br>
+                       <small style="color:var(--ios-subtext);">${timeObj.toLocaleDateString('es-VE', { ...zona, day: '2-digit', month: '2-digit', year: 'numeric' })}</small>`
+                    : 'Procesando...';
                 
                 const tr = document.createElement('tr');
                 tr.innerHTML = `
